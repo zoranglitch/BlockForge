@@ -44,7 +44,7 @@ window.BF = (() => {
   // ---- input ----
   const VK = { Backspace: 8, Tab: 9, Enter: 13, NumpadEnter: 13, ShiftLeft: 16, ShiftRight: 16, ControlLeft: 17, ControlRight: 17, MetaLeft: 17, MetaRight: 17, AltLeft: 18, Escape: 27, Space: 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F1: 112, F2: 113, F5: 116, Slash: 191 };
   const vk = e => { if (VK[e.code]) return VK[e.code]; const k = e.key.length === 1 ? e.key.toUpperCase().charCodeAt(0) : 0; if (/^Key/.test(e.code) && !(k >= 65 && k <= 90)) return e.code.charCodeAt(3); if (/^Digit/.test(e.code)) return e.code.charCodeAt(5); return k >= 65 && k <= 90 ? k : 0; };
-  const mods = e => ex.in_mods(+(e.ctrlKey || e.metaKey), +e.shiftKey, +e.altKey), active = () => running && ex && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  const mods = e => ex.in_mods(+(e.ctrlKey || e.metaKey), +e.shiftKey, +e.altKey), active = () => running && ex && !document.querySelector('dialog[open]') && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
   const pos = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
   let lastX = 0, lastY = 0, lastClick = 0;
   const bind = () => {
@@ -76,7 +76,7 @@ window.BF = (() => {
     picture(w = 480, h = 270) { const W = canvas.width, H = canvas.height; canvas.width = w * 2; canvas.height = h * 2; ex.bf_size(w * 2, h * 2); ex.bf_pic(1); ex.bf_frame(); const o = document.createElement('canvas'); o.width = w; o.height = h; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, w, h); ex.bf_pic(0); canvas.width = W; canvas.height = H; ex.bf_size(W, H); return o.toDataURL('image/jpeg', .72); },
     key: (k, d) => ex.in_key(k, +d), look: (dx, dy) => { ex.in_move(curX, curY, dx * scale, dy * scale); }, button: (b, d) => ex.in_btn(b, +d, 0), at: (x, y) => { const r = canvas.getBoundingClientRect(); curX = (x - r.left) * scale; curY = (y - r.top) * scale; ex.in_move(curX, curY, 0, 0); }, control: () => ex.bf_control(), wheel: v => ex.in_wheel(v),
     // playing together, used by net.js
-    net: { reset: () => ex?.net_reset(), me: (on, c, h, n) => withStr(n, (p, l) => ex.net_me(+on, c, +h, p, l)), peer: (i, c, n) => withStr(n, (p, l) => ex.net_peer(i, c, p, l)), gone: i => ex.net_gone(i), take: (i, d) => withStr(d, (p, l) => ex.net_in(i, p, l)), give: full => cstr(ex.net_out(+full)), say: (i, t) => withStr(t, (p, l) => ex.net_say(i, p, l)) },
+    net: { reset: () => ex?.net_reset(), me: (on, c, h, n) => withStr(n, (p, l) => ex.net_me(+on, c, +h, p, l)), peer: (i, c, n) => withStr(n, (p, l) => ex.net_peer(i, c, p, l)), gone: i => ex.net_gone(i), take: (i, d) => withStr(d, (p, l) => ex.net_in(i, p, l)), give: full => cstr(ex.net_out(+full)), say: (i, t) => withStr(t, (p, l) => ex.net_say(i, p, l)), tag: i => { const f = new Float32Array(mem.buffer, ex.net_tag(i), 3); return [f[0] / scale, f[1] / scale, f[2]]; }, color: i => '#' + ex.net_rgb(i).toString(16).padStart(6, '0') },
     audio() { try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch {} },
   };
 })();

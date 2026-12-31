@@ -18,7 +18,13 @@ window.makeBackend = async () => {
     const post = (p, b, h) => call(p, { method: 'POST', body: JSON.stringify(b), headers: h }), q = encodeURIComponent;
     const who = async () => { me = null; if (ses) { const [p] = await call('/rest/v1/profiles?select=id,name,admin&id=eq.' + ses.id); if (p) me = p; } return me; };
     try { await who(); } catch {}
-    return {
+    const rpc = (n, a = {}) => post('/rest/v1/rpc/' + n, a); let social = null; try { await rpc('server_list', { g: 'x' }); social = {
+      beat: (n, g, s) => me && rpc('beat', { n, g, s }), gone: () => me && fetch(base + '/rest/v1/rpc/gone', { method: 'POST', body: '{}', keepalive: true, headers: { apikey: cfg.supabaseKey, Authorization: 'Bearer ' + ses.a, 'Content-Type': 'application/json' } }).catch(() => {}),
+      people: s => rpc('server_people', { s }), serverBeat: (i, g, z, c, o) => rpc('server_beat', { i, g, z, c, o }), servers: g => rpc('server_list', { g }), badges: async ids => Object.fromEntries((await rpc('badge_map', { ids })).map(b => [b.id, b.badges])),
+      card: n => rpc('player_card', { n }), friendAsk: t => rpc('friend_ask', { t }), friendAnswer: (t, yes) => rpc('friend_answer', { t, yes }), unfriend: t => rpc('friend_remove', { t }), friends: () => rpc('friend_list'),
+      notes: () => rpc('note_list'), notesSeen: () => rpc('notes_seen'), askVerify: () => rpc('ask_verify'), answerVerify: (t, yes) => rpc('answer_verify', { t, yes }), setBadge: (t, b, give) => rpc('set_badge', { t, b, give }), ban: (t, minutes, why) => rpc('ban_player', { t, minutes, why }), unban: t => rpc('unban_player', { t }),
+    }; } catch {}
+    return { social,
       kind: 'supabase', get me() { return me; }, accounts: true,
       async signup(name, email, password) { const s = await post('/auth/v1/signup', { email, password, data: { name } }); if (!s.access_token) return 'confirm'; keep(s); await who(); },
       async login(email, password) { keep(await post('/auth/v1/token?grant_type=password', { email, password })); await who(); },
@@ -26,7 +32,7 @@ window.makeBackend = async () => {
       list: () => call('/rest/v1/game_list?select=*&order=made.desc&limit=300'),
       stats: async () => Object.fromEntries((await call('/rest/v1/stats?select=*&game=in.(' + window.BF_GAMES.map(g => g.id) + ')')).map(s => [s.game, s])),
       text: async id => (await call('/rest/v1/games?select=body&id=eq.' + q(id)))[0]?.body,
-      publish: async (g, id) => { if (id) { await call('/rest/v1/games?id=eq.' + q(id), { method: 'PATCH', body: JSON.stringify({ ...g, updated: new Date().toISOString() }) }); return id; } return (await post('/rest/v1/games?select=id', g, { Prefer: 'return=representation' }))[0].id; },
+      publish: async (g, id) => { if (!social) { g = { ...g }; delete g.size; if (g.cat === 'Party') g.cat = 'Other'; } if (id) { await call('/rest/v1/games?id=eq.' + q(id), { method: 'PATCH', body: JSON.stringify({ ...g, updated: new Date().toISOString() }) }); return id; } return (await post('/rest/v1/games?select=id', g, { Prefer: 'return=representation' }))[0].id; },
       remove: id => call('/rest/v1/games?id=eq.' + q(id), { method: 'DELETE' }),
       myLikes: async () => me ? (await call('/rest/v1/likes?select=game')).map(l => l.game) : [],
       like: (g, on) => on ? post('/rest/v1/likes', { game: g }) : call('/rest/v1/likes?game=eq.' + q(g) + '&who=eq.' + me.id, { method: 'DELETE' }),
