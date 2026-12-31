@@ -23,7 +23,7 @@ window.makeBackend = async () => {
       people: s => rpc('server_people', { s }), serverBeat: (i, g, z, c, o) => rpc('server_beat', { i, g, z, c, o }), servers: g => rpc('server_list', { g }), badges: async ids => Object.fromEntries((await rpc('badge_map', { ids })).map(b => [b.id, b.badges])),
       card: n => rpc('player_card', { n }), friendAsk: t => rpc('friend_ask', { t }), friendAnswer: (t, yes) => rpc('friend_answer', { t, yes }), unfriend: t => rpc('friend_remove', { t }), friends: () => rpc('friend_list'),
       notes: () => rpc('note_list'), notesSeen: () => rpc('notes_seen'), askVerify: () => rpc('ask_verify'), answerVerify: (t, yes) => rpc('answer_verify', { t, yes }), setBadge: (t, b, give) => rpc('set_badge', { t, b, give }), ban: (t, minutes, why) => rpc('ban_player', { t, minutes, why }), unban: t => rpc('unban_player', { t }),
-    }; } catch {}
+    }; try { await rpc('chat_list', { s: 'x', after: 0 }); social.chat = { send: (s, t) => rpc('chat_send', { s, t }), list: (s, after) => rpc('chat_list', { s, after }), report: m => rpc('chat_report', { m }), remove: m => rpc('chat_remove', { m }) }; } catch {} } catch {}
     return { social,
       kind: 'supabase', get me() { return me; }, accounts: true,
       async signup(name, email, password) { const s = await post('/auth/v1/signup', { email, password, data: { name } }); if (!s.access_token) return 'confirm'; keep(s); await who(); },

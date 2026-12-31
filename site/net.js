@@ -2,7 +2,7 @@
 // Supabase counts every message once when it is sent and once for each player who gets it. So nobody talks to everybody:
 // one player's browser is the host. The others send their moves to the host alone, and the host sends everyone one bundle.
 // If the host leaves, the next player takes over.
-window.makeNet = (cfg, { onPeople, onNote, onPoke, onSay }) => {
+window.makeNet = (cfg, { onPeople, onNote, onPoke, onSay, onChat }) => {
   if (!cfg?.supabaseUrl || !cfg?.supabaseKey || !window.WebSocket) return null;
   const BUDGET = cfg.messagesPerSecond || 80, LINES = 90, DEAD = 5000;
   const url = cfg.supabaseUrl.replace(/\/+$/, '').replace(/^http/, 'ws') + '/realtime/v1/websocket?vsn=1.0.0&apikey=' + encodeURIComponent(cfg.supabaseKey);
@@ -63,7 +63,7 @@ window.makeNet = (cfg, { onPeople, onNote, onPoke, onSay }) => {
       if (m.q != null && now() - (p.said || 0) > 700) { p.said = now(); s.says.push([p.c, m.q | 0]); sayFrom(s, p.c, m.q); } return;
     }
     if (event === 'hi' && typeof m.i === 'string' && m.i.length < 20 && m.i !== s.me.i) { if (hosting(s) && s.ready) addPlayer(s, m); return; }
-    if (event === 'full' && m.i === s.me.i) { s.isFull = true; return; } if (event === 'poke') return onPoke?.();
+    if (event === 'full' && m.i === s.me.i) { s.isFull = true; return; } if (event === 'poke') return onPoke?.(); if (event === 'chat') return onChat?.();
     if (event === 'bye' && m.i === s.host) { s.lost = 0; s.heard = 0; if (m.to === s.me.i) { if (!m.stay) { s.list.delete(m.i); gone(s, m.c); } becomeHost(s); } else s.heard = now() - DEAD + 700; return; }
     if (event !== 'k' || typeof m.h !== 'string') return;
     if (hosting(s) && m.h !== s.me.i) { if (older({ t: m.t, i: m.h }, s.me)) { stepDown(s, m.h); send(s, s.topic, 'hi', { i: s.me.i, n: s.me.n, t: s.me.t }); } else return; }
@@ -112,7 +112,7 @@ window.makeNet = (cfg, { onPeople, onNote, onPoke, onSay }) => {
     leave() { const s = S; S = null; if (s) { leaveRoom(s); if (BF.ready) BF.net.reset(); onPeople?.([], null); } },
     best(n) { if (S && !(S.me.b >= n)) { S.me.b = n; const p = S.list.get(S.me.i); if (p) p.b = n; if (hosting(S)) S.news = true; people(S); } },
     say(q) { const s = S; if (!s || !CHAT[q] || now() - (s.said || 0) < 900) return; s.said = now(); BF.net.say(-1, CHAT[q]); if (hosting(s)) s.says.push([s.list.get(s.me.i).c, q]); else s.say = q; },
-    poke() { if (S) send(S, S.topic, 'poke', {}); }, look() { if (S) { S.tries = 0; lookUp(S); } },
+    chatted() { if (S) send(S, S.topic, 'chat', {}); }, poke() { if (S) send(S, S.topic, 'poke', {}); }, look() { if (S) { S.tries = 0; lookUp(S); } },
   };
   addEventListener('pagehide', () => net.leave()); return net;
 };
