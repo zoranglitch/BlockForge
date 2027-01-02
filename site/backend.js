@@ -6,7 +6,7 @@ window.makeBackend = async () => {
   if (cfg.supabaseUrl && cfg.supabaseKey) {
     const base = cfg.supabaseUrl.replace(/\/+$/, ''); let ses = ls.get('bf-session', null), me = null, busy = null;
     const keep = s => { ses = s && { a: s.access_token, r: s.refresh_token, x: Date.now() + (s.expires_in - 60) * 1000, id: s.user.id }; ls.set('bf-session', ses); };
-    const nice = m => /duplicate key.*(profiles_name)|Database error saving new user/i.test(m) ? 'That name is taken or not allowed. Try another one.' : /Invalid login/i.test(m) ? 'That email and password don\'t match.' : /already registered/i.test(m) ? 'That email already has an account. Try logging in.' : /not confirmed/i.test(m) ? 'Check your email and press the link in it first.' : /Failed to fetch|NetworkError/i.test(m) ? 'Can\'t reach the server. Check your internet.' : m;
+    const nice = m => /duplicate key.*(profiles_name)|Database error saving new user/i.test(m) ? 'That name is taken or not allowed. Try another one.' : /Invalid login/i.test(m) ? 'That name or email and password don\'t match.' : /already registered/i.test(m) ? 'That name or email already has an account. Try logging in.' : /not confirmed/i.test(m) ? 'Check your email and press the link in it first.' : /Failed to fetch|NetworkError/i.test(m) ? 'Can\'t reach the server. Check your internet.' : m;
     const call = async (path, opt = {}, retry = true) => {
       if (ses && Date.now() > ses.x && !path.startsWith('/auth/')) await fresh();
       let r; try { r = await fetch(base + path, { ...opt, headers: { apikey: cfg.supabaseKey, ...(ses && !path.includes('grant_type') && { Authorization: 'Bearer ' + ses.a }), 'Content-Type': 'application/json', ...opt.headers } }); } catch (e) { throw new Error(nice(e.message)); }
@@ -16,6 +16,7 @@ window.makeBackend = async () => {
     };
     const fresh = () => busy ??= (async () => { try { keep(await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: ses.r }) })); } catch (e) { if (!/internet/.test(e.message)) { keep(null); me = null; } } finally { busy = null; } })();
     const post = (p, b, h) => call(p, { method: 'POST', body: JSON.stringify(b), headers: h }), q = encodeURIComponent;
+    const nameHost = 'zoranglitch.github.io', nameMail = n => n.toLowerCase() + '@' + nameHost;
     const who = async () => { me = null; if (ses) { const [p] = await call('/rest/v1/profiles?select=id,name,admin&id=eq.' + ses.id); if (p) me = p; } return me; };
     try { await who(); } catch {}
     const rpc = (n, a = {}) => post('/rest/v1/rpc/' + n, a); let social = null; try { await rpc('server_list', { g: 'x' }); social = {
@@ -26,8 +27,17 @@ window.makeBackend = async () => {
     }; try { await rpc('chat_list', { s: 'x', after: 0 }); social.chat = { send: (s, t) => rpc('chat_send', { s, t }), list: (s, after) => rpc('chat_list', { s, after }), report: m => rpc('chat_report', { m }), remove: m => rpc('chat_remove', { m }) }; } catch {} try { await rpc('ember_shop'); social.embers = { shop: () => rpc('ember_shop'), mine: () => rpc('my_embers'), daily: () => rpc('ember_daily'), link: (c, l) => rpc('ember_link', { c, l }), give: (t, n) => rpc('ember_give', { t, n }) }; await rpc('item_list', { q: '', k: '-', newest: true, page: 0 }); social.market = { list: (q, k, newest, page) => rpc('item_list', { q, k, newest, page }), mine: () => rpc('item_mine'), get: i => rpc('item_get', { i }), make: o => rpc('item_make', o), judge: (i, yes) => rpc('item_judge', { i, yes }), edit: (i, c, s) => rpc('item_edit', { i, c, s }), remove: i => rpc('item_remove', { i }), buy: (i, c) => rpc('item_buy', { i, c }), wear: ids => rpc('wear_set', { ids }), avatars: ids => rpc('avatars', { ids }), models: ids => rpc('item_models', { ids }), passes: g => rpc('pass_list', { g }), passSave: (p, g, n, a, c, s) => rpc('pass_save', { p, g, n, a, c, s }), passBuy: (p, c) => rpc('pass_buy', { p, c }), donate: (g, t, n) => rpc('donate', { g, t, n }), raised: ids => rpc('raised', { ids }) }; if (me) await rpc('save_list', { g: '-' }); social.saves = { list: g => rpc('save_list', { g }), put: (g, d, last) => last ? fetch(base + '/rest/v1/rpc/save_put', { method: 'POST', body: JSON.stringify({ g, d }), keepalive: true, headers: { apikey: cfg.supabaseKey, Authorization: 'Bearer ' + ses.a, 'Content-Type': 'application/json' } }) : rpc('save_put', { g, d }) }; } catch {} } catch {}
     return { social,
       kind: 'supabase', get me() { return me; }, accounts: true,
-      async signup(name, email, password) { const s = await post('/auth/v1/signup', { email, password, data: { name } }); if (!s.access_token) return 'confirm'; keep(s); await who(); },
-      async login(email, password) { keep(await post('/auth/v1/token?grant_type=password', { email, password })); await who(); },
+      // An email is optional. Without one, Supabase gets the player's name @ nameHost, which isn't a real mailbox (update-7.sql has the same address)
+      async needsMail() { try { return !(await call('/auth/v1/settings')).mailer_autoconfirm; } catch { return false; } },
+      async signup(name, email, password) { const s = await post('/auth/v1/signup', { email: email || nameMail(name), password, data: { name } }); if (!s.access_token) return 'confirm'; keep(s); await who(); },
+      async login(id, password) {
+        const go = email => post('/auth/v1/token?grant_type=password', { email, password }); let s; id = id.trim();
+        if (id.includes('@')) s = await go(id);
+        else try { s = await go(nameMail(id)); } catch (e) { if (!/don't match/.test(e.message)) throw e; let m = ''; try { m = await rpc('login_mail', { n: id, p: password }); } catch {} if (m === 'wait') throw new Error('Too many wrong tries. Wait 15 minutes.'); if (!m?.includes('@')) throw e; s = await go(m); }
+        keep(s); await who();
+      },
+      email: () => rpc('my_email'), async setEmail(e, p) { const r = await rpc('email_set', { e, p }); if (r !== 'ok') throw new Error(r + '.'); },
+      async setPassword(old, now) { try { await this.login((await rpc('my_email')) || me.name, old); } catch (e) { throw new Error(/don't match/.test(e.message) ? 'That password isn\'t right.' : e.message); } await call('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: now, current_password: old }) }); },
       async logout() { try { await post('/auth/v1/logout', {}); } catch {} keep(null); me = null; },
       list: () => call('/rest/v1/game_list?select=*&order=made.desc&limit=300'),
       stats: async () => Object.fromEntries((await call('/rest/v1/stats?select=*&game=in.(' + window.BF_GAMES.map(g => g.id) + ')')).map(s => [s.game, s])),
