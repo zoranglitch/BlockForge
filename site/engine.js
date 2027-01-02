@@ -32,12 +32,16 @@ window.BF = (() => {
   };
   const fmtnum = (v, prec, kind, out) => { let s; if (!isFinite(v)) s = isNaN(v) ? 'nan' : v < 0 ? '-inf' : 'inf'; else if (kind === 102) s = v.toFixed(Math.min(prec, 60)); else { prec = Math.max(prec, 1); if (v === 0) s = '0'; else { const e = Math.floor(Math.log10(Math.abs(+v.toPrecision(prec)))); if (kind === 101 || e < -4 || e >= prec) { let [m, x] = v.toExponential(prec - (kind !== 101)).split('e'); if (kind !== 101 && m.includes('.')) m = m.replace(/\.?0+$/, ''); s = m + 'e' + x[0] + x.slice(1).padStart(2, '0'); } else { s = v.toFixed(Math.max(prec - 1 - e, 0)); if (s.includes('.')) s = s.replace(/\.?0+$/, ''); } } } const b = te.encode(s).slice(0, 390); u8().set(b, out); return b.length; };
   let saveKey = 'desk'; const store = { get(k) { try { return localStorage.getItem('bf:' + saveKey + ':' + k); } catch { return store.m[saveKey + k] ?? null; } }, set(k, v) { try { localStorage.setItem('bf:' + saveKey + ':' + k, v); } catch { store.m[saveKey + k] = v; } }, m: {} };
+  const saves = { // everything a game saved in this browser
+    list(g) { const p = 'bf:' + g + ':', o = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(p)) o[k.slice(p.length)] = localStorage.getItem(k); } } catch {} return o; },
+    put(g, k, v) { try { localStorage.setItem('bf:' + g + ':' + k, v); } catch {} }, drop(g) { try { for (const k in saves.list(g)) localStorage.removeItem('bf:' + g + ':' + k); } catch {} },
+  };
   const E = {
     now: () => performance.now() / 1000, unix: () => Date.now() / 1000, cursor: c => { canvas.style.cursor = ['default', 'text', 'pointer', 'ew-resize', 'ns-resize'][c] || 'default'; },
     lock: v => { wantLock = !!v; if (v) tryLock(); else if (document.pointerLockElement) document.exitPointerLock(); },
     sound: (p, n) => { try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); const b = u8().slice(p, p + n), s = new Int16Array(b.buffer, 44, (n - 44) >> 1), a = ac.createBuffer(1, s.length, 22050), d = a.getChannelData(0); for (let i = 0; i < s.length; i++) d[i] = s[i] / 32768; const q = ac.createBufferSource(); q.buffer = a; q.connect(ac.destination); q.start(); } catch {} },
     copy: (p, n) => { navigator.clipboard?.writeText(str(p, n)).catch(() => {}); }, msg: (p, n) => on.msg?.(str(p, n)), event: (k, p, n) => { const s = str(p, n); setTimeout(() => on.event?.(k, s)); },
-    load: (k, kn, o, max) => { const v = store.get(str(k, kn)); if (v == null) return 0; const b = te.encode(v).slice(0, max); u8().set(b, o); return b.length; }, save: (k, kn, v, vn) => store.set(str(k, kn), str(v, vn)), score: v => on.score?.(v), shop: (k, p, n, v) => { const s = str(p, n); setTimeout(() => on.shop?.(k, s, v)); }, fmtnum,
+    load: (k, kn, o, max) => { const v = store.get(str(k, kn)); if (v == null) return 0; const b = te.encode(v).slice(0, max); u8().set(b, o); return b.length; }, save: (k, kn, v, vn) => { const a = str(k, kn), b = str(v, vn); store.set(a, b); on.save?.(saveKey, a, b); }, score: v => on.score?.(v), shop: (k, p, n, v) => { const s = str(p, n); setTimeout(() => on.shop?.(k, s, v)); }, fmtnum,
   };
   for (const f of ['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log', 'pow']) E[f] = Math[f]; E.fmod = (a, b) => a % b;
   const tryLock = () => { if (document.pointerLockElement !== canvas && performance.now() - lastDown < 1500) { try { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); } catch {} } };
@@ -78,7 +82,7 @@ window.BF = (() => {
     run(v = true) { if (v && !running) { running = true; loop(); } else if (!v) { running = false; if (document.pointerLockElement) document.exitPointerLock(); } },
     // A small picture of what the camera sees, without any panels
     picture(w = 480, h = 270) { const W = canvas.width, H = canvas.height; canvas.width = w * 2; canvas.height = h * 2; ex.bf_size(w * 2, h * 2); ex.bf_pic(1); ex.bf_frame(); const o = document.createElement('canvas'); o.width = w; o.height = h; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, w, h); ex.bf_pic(0); canvas.width = W; canvas.height = H; ex.bf_size(W, H); return o.toDataURL('image/jpeg', .72); },
-    readPic, readMesh, async addMesh(file) { const r = await readMesh(file); withStr(file.name.replace(/\.[^.]*$/, ''), (p, n) => ex.conv_add(p, n)); return r; }, async addPic(file) { await readPic(file); ex.conv_tex(); },
+    saves, readPic, readMesh, async addMesh(file) { const r = await readMesh(file); withStr(file.name.replace(/\.[^.]*$/, ''), (p, n) => ex.conv_add(p, n)); return r; }, async addPic(file) { await readPic(file); ex.conv_tex(); },
     // A square picture of the running game, for avatar items
     snap(s = 256) { const W = canvas.width, H = canvas.height; canvas.width = canvas.height = s * 2; ex.bf_size(s * 2, s * 2); ex.bf_frame(); const o = document.createElement('canvas'); o.width = o.height = s; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, s, s); canvas.width = W; canvas.height = H; ex.bf_size(W, H); return o.toDataURL('image/jpeg', .82); },
     // Embers inside games, and what players wear (who: -1 is this player)

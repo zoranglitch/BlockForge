@@ -23,7 +23,7 @@
   // ---- the one 3D stage, laid over whichever slot is on the page ----
   const place = () => { if (!slot || !slot.isConnected || document.fullscreenElement === stage) return; const r = slot.getBoundingClientRect(); Object.assign(stage.style, { left: r.left + scrollX + 'px', top: r.top + scrollY + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: getComputedStyle(slot).borderRadius, zIndex: slot.dataset.z || 1 }); window.BF?.size?.(); };
   new ResizeObserver(place).observe(document.body); addEventListener('resize', place); document.addEventListener('fullscreenchange', () => { stage.style.cssText = document.fullscreenElement === stage ? 'width:100vw;height:100vh' : ''; place(); });
-  const closeStage = () => { window.BF?.ready && BF.run(false); stage.hidden = true; slot = null; playing = null; net?.leave(); $('#touch').hidden = true; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const closeStage = () => { if (playing) saves.end(); window.BF?.ready && BF.run(false); stage.hidden = true; slot = null; playing = null; net?.leave(); $('#touch').hidden = true; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   const boot = async () => { await BF.start(cv); BF.run(); };
   const note = m => { $('#stagemsg').textContent = m || ''; };
   const openStage = (s, g) => { slot = s; stage.hidden = false; note(''); cover.hidden = false; cover.style.cssText = g ? bg(g) : ''; place(); };
@@ -37,9 +37,30 @@
         if (!how.server) { try { to = (await back.social.servers(g.id)).filter(x => x.count < x.size); } catch {} to = [...to.slice(0, 3), { id: back?.social ? net.newId() : 'open' + [...g.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 7), size }]; }
         for (const x of to) { serverNow = x.id; const got = await net.join({ game: g.id, server: x.id, size: x.size, open: how.server ? how.open ?? false : true, name }); if (playing !== g.id) return net.leave(); if (got === 'full') { if (how.server) { serverNow = null; await checkIn(g.id); cover.replaceChildren(...startButtons(g)); return toast('That server is full'); } continue; } if (!got) serverNow = null; break; }
       }
-      await market?.before(g); if (playing !== g.id) return net?.leave(); if (!BF.load(t, 'play', g.id)) throw new Error('This game file is broken.'); cover.hidden = true; cv.focus(); $('#touch').hidden = !matchMedia('(pointer:coarse)').matches; setTimeout(() => { $('#td').hidden = BF.control() !== 3; }, 300); back?.play(g.id)?.catch?.(() => {});
+      await market?.before(g); if (playing !== g.id) return net?.leave(); await saves.before(g); if (playing !== g.id) return net?.leave(); if (!BF.load(t, 'play', g.id)) throw new Error('This game file is broken.'); cover.hidden = true; cv.focus(); $('#touch').hidden = !matchMedia('(pointer:coarse)').matches; setTimeout(() => { $('#td').hidden = BF.control() !== 3; }, 300); back?.play(g.id)?.catch?.(() => {});
     } catch (e) { cover.replaceChildren(el('div', { class: 'load' }, e.message)); }
   };
+  // ---- progress in games: kept in this browser and, when logged in, in the account, so the app and other computers have it too ----
+  const saves = (() => {
+    let live = null, dirty = {}, tm = 0; const L = BF.saves, own = g => local.get('bf-own:' + g, null), pend = g => local.get('bf-pend:' + g, []);
+    const note = (g, k) => { const p = pend(g); if (!p.includes(k)) local.set('bf-pend:' + g, [...p, k]); };
+    const push = async last => { clearTimeout(tm); tm = 0; const g = live, d = dirty; if (!g || !Object.keys(d).length || !back?.me) return; dirty = {}; try { await back.social.saves.put(g, d, last); const now = L.list(g); local.set('bf-pend:' + g, pend(g).filter(k => !(k in d) || now[k] !== d[k])); } catch { dirty = { ...d, ...dirty }; } };
+    BF.on.save = (g, k, v) => { if (playing !== g || k.length > 80 || v.length > 2000) return; if (!back?.me || own(g) === back.me.id || !own(g)) note(g, k); if (live === g) { dirty[k] = v; tm ||= setTimeout(push, 4000); } };
+    addEventListener('pagehide', () => push(true)); document.addEventListener('visibilitychange', () => { if (document.hidden) push(true); });
+    const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 2 ? 'just now' : m < 120 ? m + ' minutes ago' : m < 2880 ? Math.round(m / 60) + ' hours ago' : Math.round(m / 1440) + ' days ago'; };
+    return {
+      push, end: () => { push(); live = null; },
+      async before(g) {
+        live = null; dirty = {}; if (!back?.me || !back.social?.saves) return; const me = back.me.id; let rows; try { rows = await Promise.race([back.social.saves.list(g.id), new Promise((_, no) => setTimeout(no, 5000))]); } catch { return; } if (playing !== g.id) return;
+        const mine = L.list(g.id), cloud = Object.fromEntries(rows.map(r => [r.k, r.v])), keys = Object.keys(mine), use = () => { L.drop(g.id); for (const k in cloud) L.put(g.id, k, cloud[k]); local.set('bf-pend:' + g.id, []); };
+        if (own(g.id) === me) { const p = pend(g.id); for (const k in cloud) if (!p.includes(k)) L.put(g.id, k, cloud[k]); for (const k of p) if (k in mine) dirty[k] = mine[k]; }
+        else if (own(g.id) || !keys.length) use();
+        else if (!rows.length || (keys.every(k => cloud[k] === mine[k]) && keys.length === rows.length)) dirty = mine;
+        else if (await new Promise(ok => { let done = false; const say = v => () => { done = true; dlg.close(); ok(v); }; dlg.addEventListener('close', () => { if (!done) ok('account'); }, { once: true }); ask('Which progress do you want to keep?', [el('p', {}, 'You played ' + g.title + ' in this browser before, and your account has other progress from ' + ago(Math.max(...rows.map(r => new Date(r.at)))) + '. The one you don\'t pick gets replaced.')], [el('button', { class: 'btn', onclick: say('browser') }, 'Keep this browser\'s'), el('button', { class: 'btn go', onclick: say('account') }, 'Keep my account\'s')]); }) === 'browser') { dirty = { ...Object.fromEntries(rows.map(r => [r.k, ''])), ...mine }; } else use();
+        if (playing !== g.id) return; local.set('bf-own:' + g.id, me); live = g.id; if (Object.keys(dirty).length) push();
+      },
+    };
+  })();
   let serverNow = null, tags = new Map(), said = new Map();
   net = window.makeNet({ ...window.BF_CONFIG, bad, clean: cleanName, trust: () => !back?.social, beat: () => checkIn(playing), people: id => back?.social ? back.social.people(id) : Promise.resolve([]), serverBeat: (...a) => back?.social?.serverBeat(...a) }, {
     onNote: m => { note(m); setTimeout(() => { if ($('#stagemsg').textContent === m) note(''); }, 5000); }, onPoke: () => checkIn(playing), onChat: () => chat.soon(), onSay: (c, t) => said.set(c, [t, performance.now() + 3500]),
